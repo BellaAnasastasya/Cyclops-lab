@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Cyclops Lab V3 — Jungle Edition",
-  "short_name": "Cyclops Lab",
-  "description": "Build Cyclops jungle adaptif; cooldown, sustain, dan mode Defence.",
+  "name": "Dual Hero Lab \u2014 Cyclops & Natalia",
+  "short_name": "Dual Hero Lab",
+  "description": "Cyclops Jungle dan Natalia Roam dalam satu PWA.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
