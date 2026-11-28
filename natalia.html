@@ -35,18 +35,35 @@ function burstStats(list,ultCrit,baseAtk){
  for(const k of list){const v=BURST_STATS[k]||{};for(const stat of Object.keys(s))s[stat]+=v[stat]||0;}
  s.crit=clamp(s.crit);return s;
 }
-function burstScore(list,h,ultCrit,baseAtk,extraArmor){
+function burstScore(list,h,ultCrit,baseAtk,extraArmor,startHP=1){
  const s=burstStats(list,ultCrit,baseAtk),p=s.crit/100,m=s.cd/100;
- const armor=[25,60,95,135][Math.round(clamp(h.durability,0,3))]+extraArmor;
+ const d=Math.round(clamp(h.durability,0,3)),late=ultCrit===45;
+ const role=String(h.role||'').toLowerCase();
+ const lowArmor=role.includes('assassin')?72:role.includes('marksman')?60:50;
+ const armor=(late?[lowArmor,85,120,155]:[Math.round(lowArmor*.6),55,85,115])[d]+extraArmor;
+ const maxHP=(late?[role.includes('assassin')?4600:4400,5200,6200,7500]:[3300,3900,4700,5600])[d];
  const pct=list.includes('malefic')?Math.min(.60,.30+armor*.001):0;
  const def=Math.max(-60,armor*(1-pct)-s.pen),mit=120/(120+def);
- const raw=200+1.10*s.atk;
- const critAvg=raw*(1+p*(m-1));
- const doom=list.includes('berserk')?raw*m*p*.12:0;
- const ambush=list.includes('hepta')?160+.40*s.atk:0;
- const first=(critAvg+ambush)*mit+doom;
- const follow=critAvg*mit+doom+(list.includes('endless')?.60*s.atk:0);
- return .65*first+.35*follow;
+ const isolated=1.07;
+ function hit(hp,crit,first){
+  const atk=s.atk*(list.includes('bod')&&hp<maxHP*.5?1.25:1);
+  const raw=(200+1.10*atk)*(crit?m:1);
+  const doom=crit&&list.includes('berserk')?raw*.12:0;
+  const ambush=first&&list.includes('hepta')?160+.40*atk:0;
+  const divine=!first&&list.includes('endless')?.60*atk:0;
+  return ((raw+ambush)*mit+doom+divine)*isolated;
+ }
+ const hp=maxHP*startHP;
+ let score=0;
+ for(const c1 of [false,true])for(const c2 of [false,true]){
+  const prob=(c1?p:1-p)*(c2?p:1-p);
+  const first=hit(hp,c1,true),left=Math.max(0,hp-first);
+  const second=left>0?hit(left,c2,false):0;
+  const total=first+second;
+  const one=first>=hp?1:0,two=total>=hp?1:0;
+  score+=prob*(.25*Math.min(1,first/hp)+.35*Math.min(1,total/hp)+.15*one+.25*two);
+ }
+ return score;
 }
 function chooseBuild(a){
  const boots=a.avg('lock')>=1.65||a.avg('area')>=1.5?'tough':'rapid';
@@ -55,7 +72,8 @@ function chooseBuild(a){
  const all=a.ranking.map(r=>P[r.n]);
  if(!all.length)all.push({durability:0,sustain:0});
  const targets=all.slice(0,3),weights=[.50,.30,.20];
- const hit=(list,h)=>.35*burstScore(list,h,30,180,0)+.65*(.80*burstScore(list,h,45,250,10)+.20*burstScore(list,h,45,250,50));
+ const scenario=(list,h,crit,atk,armor)=>.80*burstScore(list,h,crit,atk,armor,1)+.20*burstScore(list,h,crit,atk,armor,.80);
+ const hit=(list,h)=>.35*scenario(list,h,30,180,0)+.65*(.75*scenario(list,h,45,243,0)+.25*scenario(list,h,45,243,50));
  const score=list=>{
   const priority=targets.reduce((sum,h,i)=>sum+weights[i]*hit(list,h),0)/weights.slice(0,targets.length).reduce((sum,w)=>sum+w,0);
   const draft=all.reduce((sum,h)=>sum+hit(list,h),0)/all.length;
@@ -70,7 +88,7 @@ function chooseBuild(a){
  return [boots,...core,...best.slice(3).sort((x,y)=>order.indexOf(x)-order.indexOf(y))];
 }
 const level=v=>v>=70?'tinggi':v>=40?'sedang':'rendah';
-function renderResult(){const a=evaluate(selected.enemy,selected.ally),list=chooseBuild(a),complete=selected.enemy.length===5&&selected.ally.length===4;const target=a.ranking[0],danger=a.risks[0];byId('result').innerHTML=`<div class="row-title"><b>Critical Burst · Dire Hit</b><span class="tiny">${complete?'Draft lengkap':'Draft sementara'}</span></div><div class="chips"><span class="pill">Crit estimasi U2: ${burstStats(list,30,180).crit}%</span><span class="pill">U3: ${burstStats(list,45,250).crit}%</span></div><div class="itemgrid">${list.map((k,i)=>`<div class="item"><span class="num">${i+1}</span>${face(['https://mlbbhub.com/images/items/'+heroSlug(ITEMS[k][0])+'.png'],ITEMS[k][0])}<b>${esc(ITEMS[k][0])}</b><small>${esc(ITEMS[k][1])}</small></div>`).join('')}</div><div class="tip">Fokus critical hit pembuka dan follow-up cepat. Skor build: 70% target prioritas, 30% seluruh musuh. Simulasi armor normal dan tambahan armor; bukan defense aktual. Hunter Strike dan Malefic Roar dapat digunakan bersama jika skornya lebih tinggi. Sky Piercer dan item defense tidak diprioritaskan.</div>${selected.enemy.length?`<details open><summary>Kelayakan pick · ${a.viability}/100 (heuristik)</summary><div class="micro">${a.viability>=65?'Peluang draft cukup baik':a.viability>=45?'Draft situasional; perlu disiplin flank':'Draft berat; pertimbangkan roamer lain'}. ${a.front?'Ada kandidat frontline/peel.':selected.ally.length===4?'Tim minim frontline/peel.':'Frontline belum diketahui.'}</div></details><details open><summary>Prioritas target</summary>${a.ranking.map(r=>`<div class="why"><b>${esc(r.n)} · ${Math.round(r.score)}/100</b><div class="rankbar"><i style="width:${r.score}%"></i></div><span>${r.score>=65?'Prioritas saat terisolasi':r.score>=40?'Situasional':'Jangan dipaksa'} · Risiko balasan ${level(r.risk)}</span><span>${esc(P[r.n].response)}</span></div>`).join('')}</details><details open><summary>Ancaman balik dan anti-ambush</summary>${a.risks.map(r=>`<div class="why"><b>${esc(r.n)} · ${level(r.risk)}</b><span>${esc(P[r.n].threat)}</span></div>`).join('')}</details>`:'<div class="empty">Pilih musuh untuk analisis matchup.</div>'}<details open><summary>Rotasi & strategi</summary><div class="micro"><p><b>Early:</b> bantu vision dan lindungi jalur jungler; jangan curi camp. Cari lane overextend, jangan paksa invade tanpa backup.</p><p><b>Mid:</b> ${target?'cari '+esc(target.n)+' saat terpisah.':'cari carry terpisah.'} ${danger?'Awasi '+esc(danger.n)+' sebelum masuk.':''} Simpan satu jalur keluar dan charge ultimate bila tersedia.</p><p><b>Late:</b> scout jalur Lord dari sisi aman, tunggu engage tim, flank carry setelah kontrol utama lawan terpakai. Jangan buka war sebagai tank.</p><p><b>Combo:</b> camouflage → enhanced basic attack → S1 sesuai posisi → ultimate/enhanced attack bila aman → Execute jika cukup; S2 untuk tekanan basic attack. Jangan habiskan semua dash untuk mengejar.</p></div></details><details><summary>Sinergi teman</summary>${selected.ally.length?selected.ally.map(n=>`<div class="why"><b>${esc(n)}</b><span>${esc(P[n].ally)}</span></div>`).join(''):'<div class="tip">Pilih teman untuk setup dan peel.</div>'}</details>`;}
+function renderResult(){const a=evaluate(selected.enemy,selected.ally),list=chooseBuild(a),complete=selected.enemy.length===5&&selected.ally.length===4;const target=a.ranking[0],danger=a.risks[0];byId('result').innerHTML=`<div class="row-title"><b>Critical Burst · Dire Hit</b><span class="tiny">${complete?'Draft lengkap':'Draft sementara'}</span></div><div class="chips"><span class="pill">Crit estimasi U2: ${burstStats(list,30,180).crit}%</span><span class="pill">U3: ${burstStats(list,45,250).crit}%</span></div><div class="itemgrid">${list.map((k,i)=>`<div class="item"><span class="num">${i+1}</span>${face(['https://mlbbhub.com/images/items/'+heroSlug(ITEMS[k][0])+'.png'],ITEMS[k][0])}<b>${esc(ITEMS[k][0])}</b><small>${esc(ITEMS[k][1])}</small></div>`).join('')}</div><div class="tip">Optimasi peluang kill dalam 1–2 enhanced basic attack. Despair BOD dihitung jika HP sebelum hit di bawah 50%. Skor: 70% target prioritas, 30% seluruh musuh. HP dan armor adalah estimasi, bukan data aktual. Dire Hit, Execute, shield dan Lethal Ignition belum dihitung. Sky Piercer belum menjadi kandidat.</div>${selected.enemy.length?`<details open><summary>Kelayakan pick · ${a.viability}/100 (heuristik)</summary><div class="micro">${a.viability>=65?'Peluang draft cukup baik':a.viability>=45?'Draft situasional; perlu disiplin flank':'Draft berat; pertimbangkan roamer lain'}. ${a.front?'Ada kandidat frontline/peel.':selected.ally.length===4?'Tim minim frontline/peel.':'Frontline belum diketahui.'}</div></details><details open><summary>Prioritas target</summary>${a.ranking.map(r=>`<div class="why"><b>${esc(r.n)} · ${Math.round(r.score)}/100</b><div class="rankbar"><i style="width:${r.score}%"></i></div><span>${r.score>=65?'Prioritas saat terisolasi':r.score>=40?'Situasional':'Jangan dipaksa'} · Risiko balasan ${level(r.risk)}</span><span>${esc(P[r.n].response)}</span></div>`).join('')}</details><details open><summary>Ancaman balik dan anti-ambush</summary>${a.risks.map(r=>`<div class="why"><b>${esc(r.n)} · ${level(r.risk)}</b><span>${esc(P[r.n].threat)}</span></div>`).join('')}</details>`:'<div class="empty">Pilih musuh untuk analisis matchup.</div>'}<details open><summary>Rotasi & strategi</summary><div class="micro"><p><b>Early:</b> bantu vision dan lindungi jalur jungler; jangan curi camp. Cari lane overextend, jangan paksa invade tanpa backup.</p><p><b>Mid:</b> ${target?'cari '+esc(target.n)+' saat terpisah.':'cari carry terpisah.'} ${danger?'Awasi '+esc(danger.n)+' sebelum masuk.':''} Simpan satu jalur keluar dan charge ultimate bila tersedia.</p><p><b>Late:</b> scout jalur Lord dari sisi aman, tunggu engage tim, flank carry setelah kontrol utama lawan terpakai. Jangan buka war sebagai tank.</p><p><b>Combo:</b> pastikan Ambush siap dan kumpulkan Force Dire Hit saat bergerak → enhanced basic attack → ultimate → enhanced basic attack; S1 jika perlu mengejar/keluar, Execute jika cukup, S2 untuk tekanan basic attack. Jangan habiskan semua dash untuk mengejar.</p></div></details><details><summary>Sinergi teman</summary>${selected.ally.length?selected.ally.map(n=>`<div class="why"><b>${esc(n)}</b><span>${esc(P[n].ally)}</span></div>`).join(''):'<div class="tip">Pilih teman untuk setup dan peel.</div>'}</details>`;}
 function refresh(){renderTeam('enemy');renderTeam('ally');renderResult()}
 function renderDB(){const q=byId('dbSearch').value.toLowerCase();byId('dbList').innerHTML=names.filter(n=>n.toLowerCase().includes(q)).map(n=>`<button class="dbhero" data-n="${esc(n)}">${face(heroUrls(n),n,true)}<span>${esc(n)}</span></button>`).join('');byId('dbList').querySelectorAll('button').forEach(b=>b.onclick=()=>{const n=b.dataset.n,h=P[n];byId('dbProfile').innerHTML=`<div class="profile"><b>${esc(n)} · ${esc(h.role)}</b><p>${esc(h.kit)}</p><p>Ketebalan ${h.durability}/3 · Area ${h.area}/3 · Informasi posisi ${h.vision}/3 · Kontrol ${h.lock}/3 · Peel ${h.guard}/3 · Escape ${h.escape}/3 · Burst ${h.burst}/3 · Penyelamat ${h.save}/3 · Sustain ${h.sustain}/3 · Basic attack ${h.basic}/3 · Setup ${h.setup}/3</p><p><b>Musuh:</b> ${esc(h.threat)}</p><p><b>Respons:</b> ${esc(h.response)}</p><p><b>Teman:</b> ${esc(h.ally)}</p><p class="tip">${esc(h.review)}</p></div>`})}
 ['enemy','ally'].forEach(t=>byId(t+'Search').oninput=()=>renderTeam(t));byId('dbPanel').ontoggle=()=>{if(byId('dbPanel').open)renderDB()};byId('dbSearch').oninput=renderDB;refresh();
